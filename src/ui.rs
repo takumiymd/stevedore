@@ -145,7 +145,7 @@ fn draw_details(frame: &mut Frame, app: &App, area: Rect) {
     let urls = container.local_urls();
     if !urls.is_empty() {
         for (i, url) in urls.iter().enumerate() {
-            let label = if i == 0 { "Local URL" } else { "" };
+            let label = if i == 0 { "URL" } else { "" };
             lines.push(kv_line(
                 label,
                 Span::styled(
