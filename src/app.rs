@@ -18,6 +18,23 @@ const SCROLL_STEP: usize = 10;
 const STATUS_TTL: Duration = Duration::from_secs(6);
 const ERROR_STATUS_TTL: Duration = Duration::from_secs(12);
 
+const NON_WEB_PORTS: &[u16] = &[
+    22,    // SSH
+    25,    // SMTP
+    465,   // SMTP over TLS
+    587,   // SMTP submission
+    1025,  // SMTP (MailHog, Mailpit)
+    1433,  // SQL Server
+    1521,  // Oracle
+    3306,  // MySQL, MariaDB
+    5432,  // Postgres
+    5672,  // RabbitMQ
+    6379,  // Redis
+    9092,  // Kafka
+    11211, // Memcached
+    27017, // MongoDB
+];
+
 /// Compose metadata read from a container's labels. Present only when the
 /// container is managed by Docker Compose.
 #[derive(Debug, Clone)]
@@ -52,7 +69,16 @@ impl ContainerInfo {
             if part.is_empty() {
                 continue;
             }
-            if let Some((public_part, _rest)) = part.split_once("->") {
+            if let Some((public_part, private_part)) = part.split_once("->") {
+                // Match on the container side: the host side can be remapped
+                // to anything, as in 5433->5432/tcp.
+                let private_port = private_part.split('/').next().unwrap_or_default();
+                if private_port
+                    .parse()
+                    .is_ok_and(|port| NON_WEB_PORTS.contains(&port))
+                {
+                    continue;
+                }
                 let public_port = public_part.trim();
                 if !public_port.is_empty() && public_port.chars().all(|c| c.is_ascii_digit()) {
                     let proto = if part.contains("/tcp") { "tcp" } else { "udp" };
@@ -791,5 +817,31 @@ mod tests {
                 "http://localhost:9000".to_string()
             ]
         );
+    }
+
+    #[test]
+    fn test_container_local_urls_skips_non_web_ports() {
+        let mut c = ContainerInfo {
+            id: "1".to_string(),
+            name: "db".to_string(),
+            image: "postgres".to_string(),
+            state: "running".to_string(),
+            status: "Up".to_string(),
+            ports: "5432->5432/tcp".to_string(),
+            compose: None,
+        };
+        assert!(c.local_urls().is_empty());
+
+        // The container port decides, even when the host port is remapped
+        c.ports = "5433->5432/tcp".to_string();
+        assert!(c.local_urls().is_empty());
+
+        // A web app published on a database's usual port keeps its link
+        c.ports = "5432->8080/tcp".to_string();
+        assert_eq!(c.local_urls(), vec!["http://localhost:5432".to_string()]);
+
+        // MailHog: the SMTP port is hidden, the web inbox stays
+        c.ports = "1025->1025/tcp, 8025->8025/tcp".to_string();
+        assert_eq!(c.local_urls(), vec!["http://localhost:8025".to_string()]);
     }
 }
